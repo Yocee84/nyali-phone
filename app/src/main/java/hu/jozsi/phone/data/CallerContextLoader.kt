@@ -65,7 +65,7 @@ class CallerContextLoader(
                 val now = System.currentTimeMillis()
                 val emails = det?.emails ?: emptyList()
                 val events = readEvents(now, emails)
-                val pair = CallerContextMatcher.lastAndNext(events, emails, det?.familyName, now, number)
+                val pair = CallerContextMatcher.lastAndNext(events, emails, basic.name, now, number)
                 last = pair.first; next = pair.second
             }
         } else hints += "Naptár-engedély nélkül nincs esemény."

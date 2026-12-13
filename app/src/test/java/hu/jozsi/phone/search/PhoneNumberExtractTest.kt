@@ -102,4 +102,29 @@ class PhoneNumberExtractTest {
         val e = EventInfo(1, "Kazán 2026.12.13", "45 000 Ft", now - d, location = "2230")
         assertNull(CallerContextMatcher.reason(e, emptyList(), null, "+36205550142"))
     }
+
+    // Field report: a caller "Xné Y" was shown the event of another "X" with a different number.
+    @Test fun sharedGivenNameDoesNotMatch() {
+        val caller = "+36305550177"
+        val other = EventInfo(1, "Bodó Teréz kazánjavítás 06205550199", null, now - d)
+        assertNull(CallerContextMatcher.reason(other, emptyList(), "Tóthné Teréz", caller))
+        val onlyGiven = EventInfo(2, "Teréz kazán", null, now - d)
+        assertNull(CallerContextMatcher.reason(onlyGiven, emptyList(), "Tóthné Teréz", caller))
+    }
+
+    @Test fun fullNameMatchesAndMarriedNameFoldsToFamily() {
+        val caller = "+36305550177"
+        val full = EventInfo(1, "Tóthné Teréz kazán", null, now - d)
+        assertEquals(EventMatchReason.NAME, CallerContextMatcher.reason(full, emptyList(), "Tóthné Teréz", caller))
+        val plain = EventInfo(2, "Tóth Teréz átadás", null, now - d)
+        assertEquals(EventMatchReason.NAME, CallerContextMatcher.reason(plain, emptyList(), "Tóthné Teréz", caller))
+    }
+
+    @Test fun nameMatchRejectedWhenEventListsAnotherNumber() {
+        val e = EventInfo(1, "Tóthné Teréz kazán", "tel 06 20 555 0199", now - d)
+        assertNull(CallerContextMatcher.reason(e, emptyList(), "Tóthné Teréz", "+36305550177"))
+        // the caller's own number still wins
+        val own = EventInfo(2, "Tóthné Teréz kazán", "tel 06 30 555 0177", now - d)
+        assertEquals(EventMatchReason.NUMBER, CallerContextMatcher.reason(own, emptyList(), "Tóthné Teréz", "+36305550177"))
+    }
 }
