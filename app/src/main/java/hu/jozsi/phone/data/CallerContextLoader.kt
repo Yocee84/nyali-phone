@@ -7,6 +7,7 @@ import android.provider.Telephony
 import android.util.Log
 import hu.jozsi.phone.search.CallerContextMatcher
 import hu.jozsi.phone.search.EventInfo
+import hu.jozsi.phone.search.EventMatch
 import hu.jozsi.phone.search.PhoneNumbers
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -20,8 +21,8 @@ data class CallerContext(
     val contactId: Long? = null,
     val organization: String? = null,
     val known: Boolean = false,
-    val lastEvent: EventInfo? = null,
-    val nextEvent: EventInfo? = null,
+    val lastEvent: EventMatch? = null,
+    val nextEvent: EventMatch? = null,
     val lastSms: SmsInfo? = null,
     val insights: List<String> = emptyList(),
     /** Hungarian hints for features that are off because a permission is missing. */
@@ -56,13 +57,15 @@ class CallerContextLoader(
         val hints = basic.hints.toMutableList()
         val det = contacts.lookup(number)?.let { contacts.details(it.contactId) }
 
-        var last: EventInfo? = null
-        var next: EventInfo? = null
+        var last: EventMatch? = null
+        var next: EventMatch? = null
         if (Perms.has(ctx, Manifest.permission.READ_CALENDAR)) {
-            if (det != null) {
+            // Runs for unknown callers too: the number itself may be written in an event.
+            if (det != null || PhoneNumbers.normalize(number).length >= 8) {
                 val now = System.currentTimeMillis()
-                val events = readEvents(now, det.emails)
-                val pair = CallerContextMatcher.lastAndNext(events, det.emails, det.familyName, now)
+                val emails = det?.emails ?: emptyList()
+                val events = readEvents(now, emails)
+                val pair = CallerContextMatcher.lastAndNext(events, emails, det?.familyName, now, number)
                 last = pair.first; next = pair.second
             }
         } else hints += "Naptár-engedély nélkül nincs esemény."
@@ -112,12 +115,16 @@ class CallerContextLoader(
                     CalendarContract.Instances.TITLE,
                     CalendarContract.Instances.DESCRIPTION,
                     CalendarContract.Instances.BEGIN,
+                    CalendarContract.Instances.EVENT_LOCATION,
                 ),
                 begin, end,
             )?.use { c ->
                 while (c.moveToNext()) {
                     val id = c.getLong(0)
-                    out += EventInfo(id, c.getString(1) ?: "", c.getString(2), c.getLong(3), attendeeOf[id] ?: emptyList())
+                    out += EventInfo(
+                        id, c.getString(1) ?: "", c.getString(2), c.getLong(3),
+                        attendeeOf[id] ?: emptyList(), c.getString(4),
+                    )
                 }
             }
         } catch (e: Exception) {

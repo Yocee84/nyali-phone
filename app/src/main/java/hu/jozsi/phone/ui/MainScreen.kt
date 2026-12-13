@@ -1,9 +1,17 @@
 package hu.jozsi.phone.ui
 
 import android.Manifest
-import android.content.ContentUris
-import android.content.Intent
-import android.provider.ContactsContract
+import android.view.HapticFeedbackConstants
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalView
+import hu.jozsi.phone.search.AlphaIndex
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.PaddingValues
@@ -81,19 +89,14 @@ fun MainScreen(
     onTabConsumed: () -> Unit,
     onCall: (String) -> Unit,
     onOpenSetup: () -> Unit,
+    actions: ContactActions,
 ) {
     var tab by rememberSaveable { mutableIntStateOf(MainActivity.TAB_RECENTS) }
     LaunchedEffect(requestedTab) {
         if (requestedTab >= 0) { tab = requestedTab; onTabConsumed() }
     }
-    var chooser by remember { mutableStateOf<SearchContact?>(null) }
-    val callContact: (SearchContact) -> Unit = { c ->
-        when (c.numbers.size) {
-            0 -> {}
-            1 -> onCall(c.numbers[0])
-            else -> chooser = c
-        }
-    }
+    val ui = remember { ContactUiState() }
+    val callContact: (SearchContact) -> Unit = { c -> ui.withNumber(c, onCall) }
 
     Scaffold(
         bottomBar = {
@@ -119,33 +122,16 @@ fun MainScreen(
             }
             Box(Modifier.weight(1f)) {
                 when (tab) {
-                    MainActivity.TAB_FAVORITES -> FavoritesTab(vm, callContact)
-                    MainActivity.TAB_RECENTS -> RecentsTab(vm, onCall)
-                    MainActivity.TAB_CONTACTS -> ContactsTab(vm, callContact)
-                    else -> KeypadTab(vm, onCall, callContact)
+                    MainActivity.TAB_FAVORITES -> FavoritesTab(vm, ui, callContact)
+                    MainActivity.TAB_RECENTS -> RecentsTab(vm, ui, onCall)
+                    MainActivity.TAB_CONTACTS -> ContactsTab(vm, ui, actions, callContact)
+                    else -> KeypadTab(vm, ui, actions, onCall, callContact)
                 }
             }
         }
     }
 
-    chooser?.let { c ->
-        AlertDialog(
-            onDismissRequest = { chooser = null },
-            title = { Text(c.displayName) },
-            text = {
-                Column {
-                    c.numbers.forEach { n ->
-                        Text(
-                            PhoneNumbers.format(n),
-                            style = MaterialTheme.typography.titleLarge,
-                            modifier = Modifier.fillMaxWidth().clickable { chooser = null; onCall(n) }.padding(vertical = 14.dp),
-                        )
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { chooser = null }) { Text("Mégse") } },
-        )
-    }
+    ContactDialogs(ui, actions)
 }
 
 @Composable
@@ -156,10 +142,12 @@ private fun permissionHint(perm: String, text: String): Boolean {
     return true
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ContactRow(c: SearchContact, subtitle: String? = null, onClick: () -> Unit) {
+private fun ContactRow(c: SearchContact, subtitle: String? = null, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().heightIn(min = 64.dp).combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Avatar(c.displayName, contactId = c.id)
@@ -179,7 +167,7 @@ private fun ContactRow(c: SearchContact, subtitle: String? = null, onClick: () -
 // --- Favorites ----------------------------------------------------------------------------------
 
 @Composable
-private fun FavoritesTab(vm: PhoneViewModel, onCall: (SearchContact) -> Unit) {
+private fun FavoritesTab(vm: PhoneViewModel, ui: ContactUiState, onCall: (SearchContact) -> Unit) {
     if (permissionHint(Manifest.permission.READ_CONTACTS, "Névjegy-engedély nélkül nincsenek kedvencek.")) return
     val search by vm.search.collectAsState()
     val favs = search.all.filter { it.starred && it.numbers.isNotEmpty() }
@@ -187,7 +175,6 @@ private fun FavoritesTab(vm: PhoneViewModel, onCall: (SearchContact) -> Unit) {
         Text("Nincs kedvenc névjegy. A névjegyek appban csillagozhatsz.", modifier = Modifier.padding(20.dp))
         return
     }
-    val ctx = LocalContext.current
     LazyVerticalGrid(
         columns = GridCells.Adaptive(150.dp),
         contentPadding = PaddingValues(12.dp),
@@ -198,10 +185,7 @@ private fun FavoritesTab(vm: PhoneViewModel, onCall: (SearchContact) -> Unit) {
             FavoriteTile(
                 c,
                 onClick = { onCall(c) },
-                onLongClick = {
-                    val uri = ContentUris.withAppendedId(ContactsContract.Contacts.CONTENT_URI, c.id)
-                    try { ctx.startActivity(Intent(Intent.ACTION_VIEW, uri)) } catch (_: Exception) {}
-                },
+                onLongClick = { ui.menuFor = c },
             )
         }
     }
@@ -237,7 +221,7 @@ private fun FavoriteTile(c: SearchContact, onClick: () -> Unit, onLongClick: () 
 // --- Recents ------------------------------------------------------------------------------------
 
 @Composable
-private fun RecentsTab(vm: PhoneViewModel, onCall: (String) -> Unit) {
+private fun RecentsTab(vm: PhoneViewModel, ui: ContactUiState, onCall: (String) -> Unit) {
     if (permissionHint(Manifest.permission.READ_CALL_LOG, "Híváslista-engedély nélkül nincsenek előzmények.")) return
     val recents by vm.recents.collectAsState()
     vm.search.collectAsState().value // recompose when contacts load (names)
@@ -246,12 +230,18 @@ private fun RecentsTab(vm: PhoneViewModel, onCall: (String) -> Unit) {
         return
     }
     LazyColumn {
-        items(recents) { r -> RecentRow(r, vm.contactFor(r.number), onCall) }
+        items(recents) { r ->
+            val c = vm.contactFor(r.number)
+            RecentRow(r, c, onCall) {
+                if (c != null) ui.menuFor = c else if (r.number.isNotBlank()) ui.unknownNumber = r.number
+            }
+        }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun RecentRow(r: RecentGroup, contact: SearchContact?, onCall: (String) -> Unit) {
+private fun RecentRow(r: RecentGroup, contact: SearchContact?, onCall: (String) -> Unit, onLongClick: () -> Unit) {
     val missed = r.type == CallLog.Calls.MISSED_TYPE || r.type == CallLog.Calls.REJECTED_TYPE
     val (glyph, label) = when (r.type) {
         CallLog.Calls.INCOMING_TYPE -> "↙" to "bejövő"
@@ -263,7 +253,8 @@ private fun RecentRow(r: RecentGroup, contact: SearchContact?, onCall: (String) 
     }
     val name = contact?.displayName ?: r.name
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(enabled = r.number.isNotBlank()) { onCall(r.number) }
+        Modifier.fillMaxWidth().heightIn(min = 64.dp)
+            .combinedClickable(enabled = r.number.isNotBlank(), onClick = { onCall(r.number) }, onLongClick = onLongClick)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -287,28 +278,124 @@ private fun RecentRow(r: RecentGroup, contact: SearchContact?, onCall: (String) 
 // --- Contacts -----------------------------------------------------------------------------------
 
 @Composable
-private fun ContactsTab(vm: PhoneViewModel, onCall: (SearchContact) -> Unit) {
+private fun ContactsTab(vm: PhoneViewModel, ui: ContactUiState, actions: ContactActions, onCall: (SearchContact) -> Unit) {
     if (permissionHint(Manifest.permission.READ_CONTACTS, "Névjegy-engedély nélkül nincs névjegylista.")) return
     val search by vm.search.collectAsState()
     var q by rememberSaveable { mutableStateOf("") }
-    val hits = remember(search, q) { search.searchText(q) }
     Column {
-        OutlinedTextField(
-            value = q, onValueChange = { q = it },
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
-            placeholder = { Text("Keresés: név, cég, megjegyzés, szám") },
-            singleLine = true, shape = RoundedCornerShape(28.dp),
-        )
-        if (hits.isEmpty()) Text("Nincs találat.", modifier = Modifier.padding(20.dp))
-        LazyColumn {
-            items(hits, key = { it.contact.id }) { h ->
-                val sub = when (h.kind) {
-                    MatchKind.NUMBER -> h.matchedNumber?.let { PhoneNumbers.format(it) }
-                    MatchKind.ORG_OR_NOTE -> listOfNotNull(h.contact.organization, h.contact.note?.take(60)).joinToString(" · ")
-                    else -> null
+        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = q, onValueChange = { q = it },
+                modifier = Modifier.weight(1f),
+                placeholder = { Text("Keresés: név, cég, megjegyzés, szám") },
+                singleLine = true, shape = RoundedCornerShape(28.dp),
+            )
+            TextButton(onClick = { actions.insert(null) }, modifier = Modifier.size(56.dp)) { Text("+", fontSize = 30.sp) }
+        }
+        if (q.isBlank()) {
+            IndexedContactList(search.all, ui, onCall)
+        } else {
+            val hits = remember(search, q) { search.searchText(q) }
+            if (hits.isEmpty()) Text("Nincs találat.", modifier = Modifier.padding(20.dp))
+            LazyColumn {
+                items(hits, key = { it.contact.id }) { h ->
+                    val sub = when (h.kind) {
+                        MatchKind.NUMBER -> h.matchedNumber?.let { PhoneNumbers.format(it) }
+                        MatchKind.ORG_OR_NOTE -> listOfNotNull(h.contact.organization, h.contact.note?.take(60)).joinToString(" · ")
+                        else -> null
+                    }
+                    ContactRow(h.contact, sub, onLongClick = { ui.menuFor = h.contact }) { onCall(h.contact) }
                 }
-                ContactRow(h.contact, sub) { onCall(h.contact) }
             }
+        }
+    }
+}
+
+/** Alphabetical list with sticky letter headers and an A-Z rail on the right edge. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun IndexedContactList(all: List<SearchContact>, ui: ContactUiState, onCall: (SearchContact) -> Unit) {
+    if (all.isEmpty()) {
+        Text("Nincs névjegy.", modifier = Modifier.padding(20.dp))
+        return
+    }
+    val sections = remember(all) { AlphaIndex.build(all.map { it.displayName }) }
+    val rail = remember(sections) { AlphaIndex.railLabels(sections) }
+    // lazy index of each section header: headers before it + items before it
+    val headerIndex = remember(sections) {
+        buildMap { sections.forEachIndexed { i, sec -> putIfAbsent(sec.label, sec.start + i) } }
+    }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val view = LocalView.current
+    var dragLabel by remember { mutableStateOf<String?>(null) }
+
+    fun jump(label: String) {
+        if (label == dragLabel) return
+        dragLabel = label
+        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        headerIndex[label]?.let { scope.launch { listState.scrollToItem(it) } }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(state = listState, modifier = Modifier.fillMaxSize().padding(end = 28.dp)) {
+            sections.forEach { sec ->
+                stickyHeader(key = "h_${sec.label}_${sec.start}") {
+                    Text(
+                        sec.label,
+                        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)
+                            .padding(horizontal = 20.dp, vertical = 6.dp),
+                    )
+                }
+                items(all.subList(sec.start, sec.start + sec.count), key = { it.id }) { c ->
+                    ContactRow(c, onLongClick = { ui.menuFor = c }) { onCall(c) }
+                }
+            }
+        }
+
+        // the rail
+        var railHeight by remember { mutableIntStateOf(1) }
+        fun labelAt(y: Float): String {
+            val i = (y / railHeight * rail.size).toInt().coerceIn(0, rail.size - 1)
+            return rail[i]
+        }
+        Column(
+            Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(28.dp).padding(vertical = 4.dp)
+                .onSizeChanged { railHeight = it.height.coerceAtLeast(1) }
+                .pointerInput(rail) {
+                    detectTapGestures(onPress = { o ->
+                        jump(labelAt(o.y))
+                        tryAwaitRelease()
+                        dragLabel = null
+                    })
+                }
+                .pointerInput(rail) {
+                    detectVerticalDragGestures(
+                        onDragStart = { o -> jump(labelAt(o.y)) },
+                        onDragEnd = { dragLabel = null },
+                        onDragCancel = { dragLabel = null },
+                    ) { change, _ -> jump(labelAt(change.position.y)) }
+                },
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            rail.forEach { l ->
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Text(
+                        l, fontSize = if (l.length > 1) 9.sp else 11.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                        color = if (l == dragLabel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
+        // big letter bubble while touching the rail
+        dragLabel?.let { l ->
+            Box(
+                Modifier.align(Alignment.Center).size(96.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary),
+                contentAlignment = Alignment.Center,
+            ) { Text(l, color = MaterialTheme.colorScheme.onPrimary, fontSize = 44.sp, fontWeight = FontWeight.Bold) }
         }
     }
 }
@@ -322,7 +409,13 @@ private val keyLetters = mapOf(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun KeypadTab(vm: PhoneViewModel, onCall: (String) -> Unit, onCallContact: (SearchContact) -> Unit) {
+private fun KeypadTab(
+    vm: PhoneViewModel,
+    ui: ContactUiState,
+    actions: ContactActions,
+    onCall: (String) -> Unit,
+    onCallContact: (SearchContact) -> Unit,
+) {
     val digits by vm.keypad.collectAsState()
     val search by vm.search.collectAsState()
     val ctx = LocalContext.current
@@ -338,13 +431,19 @@ private fun KeypadTab(vm: PhoneViewModel, onCall: (String) -> Unit, onCallContac
             LazyColumn {
                 items(hits, key = { it.contact.id }) { h ->
                     val sub = if (h.kind == MatchKind.NUMBER) h.matchedNumber?.let { PhoneNumbers.format(it) } else null
-                    ContactRow(h.contact, sub) {
+                    ContactRow(h.contact, sub, onLongClick = { ui.menuFor = h.contact }) {
                         if (h.kind == MatchKind.NUMBER && h.matchedNumber != null) onCall(h.matchedNumber) else onCallContact(h.contact)
                     }
                 }
             }
         }
         HorizontalDivider()
+        val unknown = digits.count { it.isDigit() } >= 3 && vm.contactFor(digits) == null
+        if (unknown) {
+            TextButton(onClick = { actions.insert(digits) }, modifier = Modifier.fillMaxWidth()) {
+                Text("Mentés névjegyként", fontSize = 16.sp)
+            }
+        }
         Text(
             digits.ifEmpty { " " },
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp, start = 16.dp, end = 16.dp),

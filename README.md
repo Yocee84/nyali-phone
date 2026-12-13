@@ -1,7 +1,9 @@
 # Nyali Phone
 
+*Magyar leírás: [README.hu.md](README.hu.md)*
+
 A small personal Android dialer (default phone app) with a Hungarian UI, a contact search that
-actually finds people, and caller context on the call screen. Version 0.2.0, sideload only.
+actually finds people, and caller context on the call screen. Version 0.3.0, sideload only.
 
 ## Features
 
@@ -22,6 +24,19 @@ actually finds people, and caller context on the call screen. Version 0.2.0, sid
   email or by the family name in the title/description, and the last SMS with that number
   (date, direction, first 120 characters). Unknown numbers show the formatted number and
   "nem ismert".
+- **Calendar match by phone number**: phone-number-like runs in an event's title, description or
+  location ("+36 20 ...", "06-20/...", "0036...", 8-9 significant digits; dates, times, prices and
+  short ids are ignored) are compared with the caller's number. Works for unknown callers too
+  ("Naptárban szerepel ez a szám"); for known contacts it is merged with the email/name matches,
+  each event shown once with its strongest reason (number > email > name), location included.
+- **Contacts management**: long-press a contact (list, favorites, recents, T9 results) for Hívás,
+  SMS, Részletek, Szerkesztés, Törlés. Editing and creating use the system contact editor; "+" on
+  the Contacts tab and "Mentés névjegyként" for unknown numbers (Recents long-press, Keypad).
+  Deleting happens in the app after a confirmation dialog.
+- **A-Z rail** on the Contacts tab with sticky letter headers, a big letter bubble while dragging
+  and a haptic tick per letter. Accented letters sit under their base letter; Hungarian digraphs
+  (CS, GY, LY, NY, SZ, TY, ZS) get their own entry only when the device's sort order keeps them as a
+  separate block after the base letter (checked on the actual sorted list), so rail and list agree.
 - **Glass call screen**: blurred caller photo (or a gradient from the initial colour) behind a dark
   scrim, frosted cards for company / events / SMS, large round translucent answer and decline
   buttons (the answer button also answers on swipe-up). Scrim and card alphas are checked in unit
@@ -43,6 +58,7 @@ external caller lookup; the shipped implementation is a no-op and the app makes 
 | Permission | Used for |
 |---|---|
 | READ_CONTACTS | names, search, caller name on the call screen |
+| WRITE_CONTACTS | deleting a contact only; asked the first time you delete |
 | READ_CALL_LOG | Recents tab, frequency ranking |
 | CALL_PHONE | placing calls |
 | READ_PHONE_STATE | telephony state for the dialer role |
@@ -89,12 +105,13 @@ names below are approximate and may differ between HyperOS versions and language
 The incoming call screen is started directly from the `InCallService`; the full-screen-intent
 notification remains as a fallback.
 
-## Known limits (0.2.0)
+## Known limits (0.3.0)
 
-- Tested so far on one Xiaomi phone (HyperOS): setup, dialer role, search and T9. Call handling (answering, lock screen, speaker) is still being tested.
+- Tested so far on one Xiaomi phone (HyperOS): setup, dialer role, search and T9. Call handling
+  (answering, lock screen, speaker), the calendar number match and contact editing are still being tested.
 - No conference/merge/swap UI; with two calls the screen focuses the ringing one, then the active one.
 - No Bluetooth route picker (speaker toggles between speaker and the best non-speaker route).
-- No call blocking, voicemail, call recording, video calls or contact editing.
+- No call blocking, voicemail, call recording, video calls. Contact editing uses the system contact editor.
 - SMS lookup needs READ_SMS; some OEM builds restrict SMS access for non-SMS apps.
 - Debug-signed build only.
 

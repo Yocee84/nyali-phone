@@ -8,7 +8,7 @@ import org.junit.Test
 
 class ContactSearchTest {
 
-    private val csoka = SearchContact(
+    private val csoti = SearchContact(
         id = 1, displayName = "Csóti Gábor", givenName = "Gábor", familyName = "Csóti",
         organization = "Példa Építő Kft.", note = "kazáncsere ügyfél",
         numbers = listOf("+36 30 123 4567"), emails = listOf("csoti@example.com"),
@@ -29,7 +29,7 @@ class ContactSearchTest {
     private val abel = SearchContact(id = 6, displayName = "Ábel Tóth", givenName = "Ábel", familyName = "Tóth")
     private val csaba = SearchContact(id = 7, displayName = "Csaba Dávid", givenName = "Csaba", familyName = "Dávid", callCount = 3)
 
-    private val search = ContactSearch(listOf(csoka, anna, otto, oszi, cecil, abel, csaba))
+    private val search = ContactSearch(listOf(csoti, anna, otto, oszi, cecil, abel, csaba))
 
     private fun ids(hits: List<SearchHit>) = hits.map { it.contact.id }
 
@@ -151,7 +151,7 @@ class ContactSearchTest {
 
     @Test fun t9WordStartBeatsNumberMatch() {
         val numGuy = SearchContact(id = 20, displayName = "Zoltán", numbers = listOf("+36 30 276 8200"), starred = true)
-        val s = ContactSearch(listOf(numGuy, csoka))
+        val s = ContactSearch(listOf(numGuy, csoti))
         val hits = s.searchT9("2768")
         assertEquals(listOf(1L, 20L), ids(hits))
         assertEquals(MatchKind.NUMBER, hits[1].kind)
@@ -186,8 +186,10 @@ class ContactSearchTest {
             EventInfo(8, "Kovács", null, now + 1 * d),
         )
         val (last, next) = CallerContextMatcher.lastAndNext(events, listOf("csoti@example.com"), "Csóti", now)
-        assertEquals(3L, last?.eventId)
-        assertEquals(6L, next?.eventId)
+        assertEquals(3L, last?.event?.eventId)
+        assertEquals(EventMatchReason.EMAIL, last?.reason)
+        assertEquals(6L, next?.event?.eventId)
+        assertEquals(EventMatchReason.NAME, next?.reason)
     }
 
     @Test fun calendarShortFamilyNameIgnored() {

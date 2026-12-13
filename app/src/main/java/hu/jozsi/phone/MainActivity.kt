@@ -2,6 +2,14 @@ package hu.jozsi.phone
 
 import android.Manifest
 import android.app.role.RoleManager
+import android.content.ContentUris
+import android.provider.ContactsContract
+import androidx.lifecycle.lifecycleScope
+import hu.jozsi.phone.search.SearchContact
+import hu.jozsi.phone.ui.ContactActions
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -41,6 +49,75 @@ class MainActivity : ComponentActivity() {
         refresh(); vm.reload()
     }
 
+    /** Contact waiting for the WRITE_CONTACTS grant before it is deleted. */
+    private var pendingDelete: SearchContact? = null
+    private val writeLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val c = pendingDelete
+        pendingDelete = null
+        if (granted && c != null) deleteNow(c)
+        else if (c != null) Toast.makeText(this, "Törléshez névjegy-írási engedély kell", Toast.LENGTH_SHORT).show()
+    }
+
+    private val contactActions by lazy {
+        ContactActions(
+            call = ::placeCall,
+            sms = ::openSms,
+            edit = ::editContact,
+            insert = ::insertContact,
+            delete = ::deleteContact,
+        )
+    }
+
+    private fun lookupUri(c: SearchContact): Uri =
+        c.lookupKey?.let { ContactsContract.Contacts.getLookupUri(c.id, it) }
+            ?: ContentUris.withAppendedId(ContactsContract.Contacts.CONTENT_URI, c.id)
+
+    private fun safeStart(i: Intent) {
+        try { startActivity(i) } catch (e: Exception) {
+            Log.w(TAG, "no activity for ${i.action}", e)
+            Toast.makeText(this, "Nincs ehhez alkalmazás a telefonon", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun openSms(number: String) =
+        safeStart(Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", number, null)))
+
+    /** System contact editor; the list reloads in onResume when we come back. */
+    private fun editContact(c: SearchContact) = safeStart(
+        Intent(Intent.ACTION_EDIT)
+            .setDataAndType(lookupUri(c), ContactsContract.Contacts.CONTENT_ITEM_TYPE)
+            .putExtra("finishActivityOnSaveCompleted", true),
+    )
+
+    private fun insertContact(number: String?) = safeStart(
+        Intent(ContactsContract.Intents.Insert.ACTION)
+            .setType(ContactsContract.RawContacts.CONTENT_TYPE)
+            .apply { if (!number.isNullOrBlank()) putExtra(ContactsContract.Intents.Insert.PHONE, number) }
+            .putExtra("finishActivityOnSaveCompleted", true),
+    )
+
+    /** Called after the user confirmed; asks WRITE_CONTACTS the first time. */
+    private fun deleteContact(c: SearchContact) {
+        if (Perms.has(this, Manifest.permission.WRITE_CONTACTS)) deleteNow(c)
+        else { pendingDelete = c; writeLauncher.launch(Manifest.permission.WRITE_CONTACTS) }
+    }
+
+    private fun deleteNow(c: SearchContact) {
+        lifecycleScope.launch {
+            val rows = withContext(Dispatchers.IO) {
+                try { contentResolver.delete(lookupUri(c), null, null) } catch (e: Exception) {
+                    Log.w(TAG, "delete failed", e); -1
+                }
+            }
+            Toast.makeText(
+                this@MainActivity,
+                if (rows > 0) "Törölve: ${c.displayName}" else "A törlés nem sikerült",
+                Toast.LENGTH_SHORT,
+            ).show()
+            vm.reload()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -72,6 +149,7 @@ class MainActivity : ComponentActivity() {
                         onTabConsumed = { requestedTab = -1 },
                         onCall = ::placeCall,
                         onOpenSetup = { refresh(); showSetup = true },
+                        actions = contactActions,
                     )
                 }
             }

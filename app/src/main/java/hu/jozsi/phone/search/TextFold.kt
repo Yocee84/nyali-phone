@@ -7,7 +7,7 @@ object TextFold {
     private val combining = Regex("\\p{Mn}+")
     private val nonWord = Regex("[^\\p{L}\\p{N}]+")
 
-    /** Lowercase, decompose (NFD) and strip combining marks: "Csóti Ő Ű" -> "csoka o u". */
+    /** Lowercase, decompose (NFD) and strip combining marks: "Csóti Ő Ű" -> "csoti o u". */
     fun fold(s: String): String {
         val lower = s.lowercase()
         // ő/ű decompose to o/u + U+030B, which \p{Mn} strips; a few letters that do not decompose:

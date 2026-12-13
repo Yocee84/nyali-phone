@@ -17,7 +17,7 @@ class ContactsRepository(private val ctx: Context) {
         if (!Perms.has(ctx, Manifest.permission.READ_CONTACTS)) return emptyList()
         data class B(
             var name: String = "", var given: String? = null, var family: String? = null,
-            var org: String? = null, var note: String? = null, var starred: Boolean = false,
+            var org: String? = null, var note: String? = null, var starred: Boolean = false, var lookup: String? = null,
             val numbers: MutableList<String> = mutableListOf(), val emails: MutableList<String> = mutableListOf(),
         )
         val map = HashMap<Long, B>()
@@ -32,6 +32,7 @@ class ContactsRepository(private val ctx: Context) {
                     ContactsContract.Data.DATA1,
                     ContactsContract.Data.DATA2,
                     ContactsContract.Data.DATA3,
+                    ContactsContract.Data.LOOKUP_KEY,
                 ),
                 "${ContactsContract.Data.MIMETYPE} IN (?,?,?,?,?)",
                 arrayOf(
@@ -48,6 +49,7 @@ class ContactsRepository(private val ctx: Context) {
                     val b = map.getOrPut(id) { B() }
                     c.getString(2)?.let { if (b.name.isEmpty()) b.name = it }
                     if (c.getInt(3) == 1) b.starred = true
+                    if (b.lookup == null) b.lookup = c.getString(7)
                     val d1 = c.getString(4)
                     when (c.getString(1)) {
                         CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE -> {
@@ -71,6 +73,7 @@ class ContactsRepository(private val ctx: Context) {
                 id = id, displayName = b.name, givenName = b.given, familyName = b.family,
                 organization = b.org, note = b.note, numbers = b.numbers, emails = b.emails,
                 starred = b.starred,
+                lookupKey = b.lookup,
                 callCount = b.numbers.sumOf { freq[PhoneNumbers.normalize(it).takeLast(9)] ?: 0 },
             )
         }

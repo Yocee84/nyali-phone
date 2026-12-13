@@ -16,6 +16,8 @@ data class SearchContact(
     val starred: Boolean = false,
     /** How many times this contact appears in the call log (frequency ranking). */
     val callCount: Int = 0,
+    /** ContactsContract lookup key (for edit/delete through the lookup URI). */
+    val lookupKey: String? = null,
 )
 
 enum class MatchKind { NAME_WORD_START, INITIALS, ORG_OR_NOTE, NUMBER }
@@ -63,7 +65,7 @@ class ContactSearch(contacts: List<SearchContact>) {
         val family = TextFold.words(c.familyName)
         val nameWords = (display + given + family).distinct()
 
-        // Word sequences in both name orders (e.g. "csoka jozsef" and "jozsef csoka").
+        // Word sequences in both name orders (e.g. "csoti gabor" and "gabor csoti").
         val orders = buildList {
             add(display)
             add(display.reversed())

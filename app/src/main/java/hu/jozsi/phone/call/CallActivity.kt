@@ -60,11 +60,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import hu.jozsi.phone.data.CallerContext
 import hu.jozsi.phone.data.CallerContextLoader
+import hu.jozsi.phone.search.EventMatch
+import hu.jozsi.phone.search.EventMatchReason
 import hu.jozsi.phone.search.GlassSpec
 import hu.jozsi.phone.search.PhoneNumbers
 import hu.jozsi.phone.ui.Avatar
 import hu.jozsi.phone.ui.NyaliTheme
 import hu.jozsi.phone.ui.avatarColor
+import hu.jozsi.phone.ui.formatEventDate
 import hu.jozsi.phone.ui.formatWhen
 import hu.jozsi.phone.ui.rememberContactPhoto
 import kotlinx.coroutines.delay
@@ -270,8 +273,25 @@ private fun ContextCards(info: CallerContext, loading: Boolean) {
         }
     }
     info.organization?.let { Item("Cég", it) }
-    info.lastEvent?.let { Item("Utolsó esemény", "${formatWhen(it.beginMillis)} · ${it.title}") }
-    info.nextEvent?.let { Item("Következő esemény", "${formatWhen(it.beginMillis)} · ${it.title}") }
+    @Composable
+    fun EventItem(m: EventMatch, past: Boolean) {
+        val e = m.event
+        val title = when {
+            !info.known && m.reason == EventMatchReason.NUMBER ->
+                "Naptárban szerepel ez a szám · " + if (past) "utolsó" else "következő"
+            past -> "Utolsó esemény"
+            else -> "Következő esemény"
+        } + if (info.known && m.reason == EventMatchReason.NUMBER) " · szám egyezik" else ""
+        val body = buildString {
+            append(e.title.ifBlank { "(cím nélkül)" })
+            append(" - ")
+            append(formatEventDate(e.beginMillis))
+            e.location?.takeIf { it.isNotBlank() }?.let { append("\nHelyszín: ").append(it) }
+        }
+        Item(title, body)
+    }
+    info.lastEvent?.let { EventItem(it, past = true) }
+    info.nextEvent?.let { EventItem(it, past = false) }
     info.lastSms?.let { Item("Utolsó SMS · ${if (it.incoming) "bejövő" else "kimenő"} · ${formatWhen(it.date)}", it.preview) }
     if (info.insights.isNotEmpty()) Item("Megjegyzések", info.insights.joinToString("\n"))
     if (loading) {

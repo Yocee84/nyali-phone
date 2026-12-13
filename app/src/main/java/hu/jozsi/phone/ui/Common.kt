@@ -82,3 +82,13 @@ fun formatWhen(millis: Long, now: Long = System.currentTimeMillis()): String {
         else -> SimpleDateFormat("yyyy. MMM d.", hu).format(Date(millis))
     }
 }
+
+/** Hungarian date for event cards: "nov. 28." this year, "2025. nov. 28." otherwise; time added if not midnight. */
+fun formatEventDate(millis: Long, now: Long = System.currentTimeMillis()): String {
+    val c = Calendar.getInstance().apply { timeInMillis = millis }
+    val n = Calendar.getInstance().apply { timeInMillis = now }
+    val date = if (c.get(Calendar.YEAR) == n.get(Calendar.YEAR)) SimpleDateFormat("MMM d.", hu).format(Date(millis))
+    else SimpleDateFormat("yyyy. MMM d.", hu).format(Date(millis))
+    val midnight = c.get(Calendar.HOUR_OF_DAY) == 0 && c.get(Calendar.MINUTE) == 0
+    return if (midnight) date else date + " " + SimpleDateFormat("HH:mm", hu).format(Date(millis))
+}

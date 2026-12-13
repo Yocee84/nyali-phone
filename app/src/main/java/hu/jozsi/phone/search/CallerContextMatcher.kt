@@ -7,7 +7,13 @@ data class EventInfo(
     val description: String?,
     val beginMillis: Long,
     val attendeeEmails: List<String> = emptyList(),
+    val location: String? = null,
 )
+
+/** Why an event belongs to the caller; declared strongest first. */
+enum class EventMatchReason { NUMBER, EMAIL, NAME }
+
+data class EventMatch(val event: EventInfo, val reason: EventMatchReason)
 
 /** Pure rules deciding which calendar events belong to a caller. */
 object CallerContextMatcher {
@@ -30,18 +36,43 @@ object CallerContextMatcher {
         return fam.all { it in textWords }
     }
 
-    /** Last related event within 90 days before [now], next one within 60 days after. */
+    /** True when the caller's number appears in the event's title, description or location. */
+    fun mentionsNumber(e: EventInfo, callerNumber: String?): Boolean =
+        !callerNumber.isNullOrBlank() && (
+            PhoneNumbers.mentionedIn(e.title, callerNumber) ||
+                PhoneNumbers.mentionedIn(e.description, callerNumber) ||
+                PhoneNumbers.mentionedIn(e.location, callerNumber)
+            )
+
+    /** Strongest reason this event belongs to the caller, or null. Number beats email beats name. */
+    fun reason(e: EventInfo, contactEmails: List<String>, familyName: String?, callerNumber: String?): EventMatchReason? {
+        if (mentionsNumber(e, callerNumber)) return EventMatchReason.NUMBER
+        val mails = contactEmails.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+        if (e.attendeeEmails.any { it.trim().lowercase() in mails }) return EventMatchReason.EMAIL
+        if (related(e, emptyList(), familyName)) return EventMatchReason.NAME
+        return null
+    }
+
+    /**
+     * Last related event within 90 days before [now], next one within 60 days after.
+     * Related = number in title/description/location (works for unknown callers too), attendee email,
+     * or family name. Each event is kept once with its strongest reason; the closest in time wins,
+     * and at equal start time a number match wins.
+     */
     fun lastAndNext(
         events: List<EventInfo>,
         contactEmails: List<String>,
         familyName: String?,
         now: Long,
-    ): Pair<EventInfo?, EventInfo?> {
-        val rel = events.filter { related(it, contactEmails, familyName) }
-        val last = rel.filter { it.beginMillis < now && it.beginMillis >= now - LAST_WINDOW_DAYS * DAY }
-            .maxByOrNull { it.beginMillis }
-        val next = rel.filter { it.beginMillis >= now && it.beginMillis <= now + NEXT_WINDOW_DAYS * DAY }
-            .minByOrNull { it.beginMillis }
+        callerNumber: String? = null,
+    ): Pair<EventMatch?, EventMatch?> {
+        val rel = events
+            .mapNotNull { e -> reason(e, contactEmails, familyName, callerNumber)?.let { EventMatch(e, it) } }
+            .distinctBy { it.event.eventId to it.event.beginMillis }
+        val last = rel.filter { it.event.beginMillis < now && it.event.beginMillis >= now - LAST_WINDOW_DAYS * DAY }
+            .minWithOrNull(compareByDescending<EventMatch> { it.event.beginMillis }.thenBy { it.reason.ordinal })
+        val next = rel.filter { it.event.beginMillis >= now && it.event.beginMillis <= now + NEXT_WINDOW_DAYS * DAY }
+            .minWithOrNull(compareBy<EventMatch> { it.event.beginMillis }.thenBy { it.reason.ordinal })
         return last to next
     }
 
